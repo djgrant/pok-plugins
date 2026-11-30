@@ -16,23 +16,23 @@ importers:
         version: 4.4.3
     devDependencies:
       '@pokit/core':
-        specifier: ^1.0.1
-        version: 1.0.1
+        specifier: ^1.0.2
+        version: 1.0.2
       '@types/bun':
         specifier: latest
-        version: 1.4.4
+        version: 1.4.5
       typescript:
         specifier: ^5.6.0
         version: 5.9.3
 
 packages:
 
-  '@pokit/core@1.0.1':
-    resolution: {integrity: sha512-5aUaY+oYKsVkTgVUznGA3tfyDFpQSVbtSbUdz+kvjVpitbAXgWpvyFE4MWuW5Zak07j6S082mhyG7bkXcz6dog==}
+  '@pokit/core@1.0.2':
+    resolution: {integrity: sha512-x4WzIjT/Uns5p6nld5uxOFPXBaIgUMY63UR5XG3bzMk+iN9evpJsnhlWfGxVKEb3A5/gRQs3pFGQO12bzD8RBQ==}
     engines: {bun: '>=1.0.0', node: '>=22.17.0'}
 
-  '@types/bun@1.4.4':
-    resolution: {integrity: sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ==}
+  '@types/bun@1.4.5':
+    resolution: {integrity: sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q==}
 
   '@types/node@26.1.1':
     resolution: {integrity: sha512-nxAkRSVkN1Y0JC1W8ky/fTfkGsMmcrRsbx+3XoZE+rMOX71kLYTV7fLXpqud1GpbpP5TuffXFqfX7fH2GgZREw==}
@@ -49,8 +49,8 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  bun-types@1.4.4:
-    resolution: {integrity: sha512-yjrJh5oGX7mMPKGd19YXyIjmEuj4G4zNC30bs7PM9Az7NQ3ndF3j6hbeRdvJTRQEhJ/FYQwW0a2moweEi2hMxQ==}
+  bun-types@1.4.5:
+    resolution: {integrity: sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg==}
 
   c12@3.3.4:
     resolution: {integrity: sha512-cM0ApFQSBXuourJejzwv/AuPRvAxordTyParRVcHjjtXirtkzM0uK2L9TTn9s0cXZbG7E55jCivRQzoxYmRAlA==}
@@ -165,13 +165,13 @@ packages:
 
 snapshots:
 
-  '@pokit/core@1.0.1':
+  '@pokit/core@1.0.2':
     dependencies:
       picomatch: 4.0.5
 
-  '@types/bun@1.4.4':
+  '@types/bun@1.4.5':
     dependencies:
-      bun-types: 1.4.4
+      bun-types: 1.4.5
 
   '@types/node@26.1.1':
     dependencies:
@@ -197,7 +197,7 @@ snapshots:
     transitivePeerDependencies:
       - magicast
 
-  bun-types@1.4.4:
+  bun-types@1.4.5:
     dependencies:
       '@types/node': 26.1.1
       undici-types: 8.3.0
