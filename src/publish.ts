@@ -36,6 +36,10 @@ export type PublishResult = z.infer<typeof PublishResult>;
  * isn't on the registry, one group at a time in config order, and does nothing
  * when every version is already there. Each group lands on the registry before
  * the next one builds, so a group can depend on a group listed before it.
+ *
+ * It lists the packages and versions it will publish and asks to confirm
+ * before it builds anything or checks the npm login. `--yes` skips the
+ * question.
  */
 export function publishCommand(opts: ReleaseOptions) {
   const { groups, names } = normalizeGroups(opts.packages);
@@ -52,6 +56,11 @@ export function publishCommand(opts: ReleaseOptions) {
         from: 'flag',
         schema: z.boolean().default(false),
         description: 'Perform a dry run without actually publishing',
+      },
+      yes: {
+        from: 'flag',
+        schema: z.boolean().default(false),
+        description: 'Publish without asking to confirm the list of packages',
       },
       verdaccio: {
         from: 'flag',
@@ -81,6 +90,18 @@ export function publishCommand(opts: ReleaseOptions) {
       if (plan.length === 0) {
         r.reporter.info(`Every package version is already on ${registry}. Nothing to publish.`);
         return { registry, packages: [] };
+      }
+
+      const specs = plan.flatMap(({ packages }) => packages.map((p) => `  ${p.name}@${p.version}`));
+      r.reporter.info(`${c.dryRun ? 'Dry run of publishing' : 'Publishing'} to ${registry}:\n${specs.join('\n')}`);
+      if (!c.dryRun && !c.yes) {
+        if (!process.stdin.isTTY) {
+          throw new Error('publish: pass --yes to publish without a terminal to confirm in');
+        }
+        if (!(await r.prompter.confirm({ message: `Publish ${specs.length} packages?`, initialValue: false }))) {
+          r.reporter.info('Nothing published.');
+          return { registry, packages: [] };
+        }
       }
 
       if (!c.dryRun) {
