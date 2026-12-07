@@ -2,7 +2,7 @@ import { defineCommand } from '@pokit/core';
 import type { Runner } from '@pokit/core';
 import { z } from 'zod';
 import { $ } from 'bun';
-import type { ReleaseOptions } from './types';
+import type { PackageGroup, ReleaseOptions } from './types';
 import {
   buildCommands,
   DEFAULT_INSTALL,
@@ -31,9 +31,14 @@ export type PublishResult = z.infer<typeof PublishResult>;
  * activity group, then waits until the registry serves every published version
  * and returns them as {@link PublishResult}. Run after `pok version`; also
  * supports `--dry-run` inspection and `--verdaccio` for local testing.
+ *
+ * Without `--packages`, it publishes every group with a package whose version
+ * isn't on the registry, one group at a time in config order, and does nothing
+ * when every version is already there. Each group lands on the registry before
+ * the next one builds, so a group can depend on a group listed before it.
  */
 export function publishCommand(opts: ReleaseOptions) {
-  const { groups, names, multi } = normalizeGroups(opts.packages);
+  const { groups, names } = normalizeGroups(opts.packages);
   const install = opts.install ?? DEFAULT_INSTALL;
 
   return defineCommand({
@@ -55,30 +60,28 @@ export function publishCommand(opts: ReleaseOptions) {
       },
       packages: {
         from: 'flag',
-        // Required (so pok prompts) only when there is a group to choose.
-        schema: groupSchema(names, multi),
-        description: `Package group to publish: ${names.join(', ')}`,
+        schema: groupSchema(names, false),
+        description: `Package group to publish: ${names.join(', ')}. Default: every group with an unpublished version`,
       },
     },
     run: async (r, ctx) => {
       const c = ctx.context;
-      const group = groups[c.packages ?? 'default']!;
-      const published = publishedPackages(group);
-      if (published.length === 0) {
-        throw new Error('publish: every package in the group is `publish: false`');
-      }
-      const builds = buildCommands(group);
       const useVerdaccio = c.verdaccio;
       const registry = publishRegistry(opts, useVerdaccio);
 
-      const filterArgs = published
-        .map((p) => `--filter "${readPackageName(p.file)}"`)
-        .join(' ');
-      // Prereleases must not become `latest`: tag them with their identifier.
-      const distTag = prereleaseDistTag(group);
-      const distTagFlag = distTag ? ` --tag ${distTag}` : '';
-      const dryRunFlag = c.dryRun ? ' --dry-run' : '';
-      const gitCheckFlag = c.dryRun || useVerdaccio ? ' --no-git-checks' : '';
+      const selected = c.packages ? [c.packages] : names;
+      for (const name of selected) {
+        if (publishedPackages(groups[name]!).length === 0) {
+          throw new Error(`publish: every package in the group \`${name}\` is \`publish: false\``);
+        }
+      }
+      const plan = c.packages
+        ? [{ name: c.packages, packages: manifests(groups[c.packages]!) }]
+        : await unpublished(r, names, groups, registry);
+      if (plan.length === 0) {
+        r.reporter.info(`Every package version is already on ${registry}. Nothing to publish.`);
+        return { registry, packages: [] };
+      }
 
       if (!c.dryRun) {
         const whoami = await $`npm whoami --registry ${registry}`.quiet().nothrow();
@@ -87,37 +90,84 @@ export function publishCommand(opts: ReleaseOptions) {
         }
       }
 
-      await r.group(`Publish to ${registry}`, { layout: 'sequence' }, async (g) => {
+      await r.group('Install', { layout: 'sequence' }, async (g) => {
         await g.activity('Install workspace dependencies', async () => {
           await r.exec(install);
         });
-        for (const command of builds) {
-          await g.activity(`Build: ${command}`, async () => {
-            await r.exec(command);
-          });
-        }
-        await g.activity('Publish packages', async () => {
-          // Interactive so npm can prompt for OTP / browser auth.
-          await r.exec(
-            `pnpm ${filterArgs} publish --access public --registry ${registry}${distTagFlag}${dryRunFlag}${gitCheckFlag}`,
-            { interactive: !c.dryRun },
-          );
-        });
       });
+
+      const shipped: PublishResult['packages'] = [];
+      for (const { name, packages } of plan) {
+        const group = groups[name]!;
+        const filterArgs = packages.map((p) => `--filter "${p.name}"`).join(' ');
+        // Prereleases must not become `latest`: tag them with their identifier.
+        const distTag = prereleaseDistTag(group);
+        const distTagFlag = distTag ? ` --tag ${distTag}` : '';
+        const dryRunFlag = c.dryRun ? ' --dry-run' : '';
+        const gitCheckFlag = c.dryRun || useVerdaccio ? ' --no-git-checks' : '';
+        const title = name === 'default' ? `Publish to ${registry}` : `Publish ${group.label ?? name} to ${registry}`;
+
+        await r.group(title, { layout: 'sequence' }, async (g) => {
+          for (const command of buildCommands(group)) {
+            await g.activity(`Build: ${command}`, async () => {
+              await r.exec(command);
+            });
+          }
+          await g.activity('Publish packages', async () => {
+            // Interactive so npm can prompt for OTP / browser auth.
+            await r.exec(
+              `pnpm ${filterArgs} publish --access public --registry ${registry}${distTagFlag}${dryRunFlag}${gitCheckFlag}`,
+              { interactive: !c.dryRun },
+            );
+          });
+        });
+
+        if (!c.dryRun) {
+          await waitForRegistry(r, packages, registry);
+          shipped.push(...packages);
+        }
+      }
 
       if (c.dryRun) {
         r.reporter.info('Dry run complete. No packages were published.');
-        return { registry, packages: [] };
       }
-
-      const packages = published.map((p) => ({
-        name: readPackageName(p.file),
-        version: readPackageVersion(p.file),
-      }));
-      await waitForRegistry(r, packages, registry);
-      return { registry, packages };
+      return { registry, packages: shipped };
     },
   });
+}
+
+/** Names and versions of the group's published packages, read from their manifests. */
+function manifests(group: PackageGroup): PublishResult['packages'] {
+  return publishedPackages(group).map((p) => ({
+    name: readPackageName(p.file),
+    version: readPackageVersion(p.file),
+  }));
+}
+
+/**
+ * Finds the groups, in config order, that have packages whose version isn't on
+ * the registry, with just those packages.
+ */
+async function unpublished(
+  r: Runner,
+  names: string[],
+  groups: Record<string, PackageGroup>,
+  registry: string,
+): Promise<{ name: string; packages: PublishResult['packages'] }[]> {
+  const all = names.map((name) => ({ name, packages: manifests(groups[name]!) }));
+  const plan: { name: string; packages: PublishResult['packages'] }[] = [];
+  await r.group(`Find versions missing from ${registry}`, { layout: 'sequence' }, async (g) => {
+    await g.activity(`Check ${all.reduce((n, { packages }) => n + packages.length, 0)} packages`, async () => {
+      const checked = await Promise.all(
+        all.map(async ({ name, packages }) => {
+          const landed = await Promise.all(packages.map((p) => isPublished(p, registry)));
+          return { name, packages: packages.filter((_, i) => !landed[i]) };
+        }),
+      );
+      plan.push(...checked.filter((group) => group.packages.length > 0));
+    });
+  });
+  return plan;
 }
 
 /** npm is eventually consistent: a version can 404 for a while after publish. */
