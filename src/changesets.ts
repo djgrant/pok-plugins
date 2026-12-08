@@ -1,5 +1,6 @@
-import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { existsSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { defineCommand } from '@pokit/core';
 import { z } from 'zod';
 import type { ReleaseOptions } from './types';
@@ -49,6 +50,7 @@ export function changesetsVersionCommand(opts: ReleaseOptions) {
         ]),
       );
 
+      const dirtyBefore = new Set(changedReleaseFiles(r.cwd));
       await r.exec('pnpm exec changeset version');
       // Not --frozen-lockfile: the point is to stamp the bumped workspace
       // versions into the lockfile.
@@ -83,6 +85,26 @@ export function changesetsVersionCommand(opts: ReleaseOptions) {
       }
       const addArgs = [...paths].filter((p) => existsSync(p)).join(' ');
 
+      // The commit holds only the files above, so a package that changesets
+      // bumps outside the configured groups would be left out of it, and
+      // publish would then refuse to run on the dirty worktree.
+      const cwd = realpathSync(r.cwd);
+      const owned = new Set([...paths].map((p) => resolve(cwd, p)));
+      const stray = changedReleaseFiles(r.cwd).filter(
+        (file) => !dirtyBefore.has(file) && !owned.has(file),
+      );
+      if (stray.length > 0) {
+        throw new Error(
+          [
+            'changeset version changed files of packages that are not in any release group:',
+            ...stray.map((file) => `  ${relative(cwd, file)}`),
+            'Add each package to a group, or make changesets skip it (`ignore`, or',
+            '`"privatePackages": { "version": false, "tag": false }` for private packages).',
+            'Nothing was committed: revert the changes from `changeset version` and run again.',
+          ].join('\n'),
+        );
+      }
+
       await r.exec(`git add ${addArgs}`);
       await r.exec(`git commit -m "${message}"`);
       for (const tag of tags) {
@@ -94,4 +116,26 @@ export function changesetsVersionCommand(opts: ReleaseOptions) {
       r.reporter.success(`Released ${tags.join(', ')}`);
     },
   });
+}
+
+/**
+ * Returns the absolute paths of the changed or untracked `package.json` and
+ * `CHANGELOG.md` files in the git worktree that contains `cwd`.
+ */
+function changedReleaseFiles(cwd: string): string[] {
+  const git = (args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+  const root = git(['rev-parse', '--show-toplevel']).trim();
+  const entries = git(['status', '--porcelain=v1', '-z', '--untracked-files=all']).split('\0');
+  const files: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    if (entry.length < 4) continue;
+    // A rename or copy is followed by an extra entry that holds the original path.
+    if (entry[0] === 'R' || entry[0] === 'C') i++;
+    const path = entry.slice(3);
+    if (['package.json', 'CHANGELOG.md'].includes(basename(path))) {
+      files.push(join(root, path));
+    }
+  }
+  return files;
 }
