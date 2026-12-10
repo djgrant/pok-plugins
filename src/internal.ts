@@ -76,9 +76,29 @@ export function readPackageVersion(file: string): string {
   return version;
 }
 
-function readManifest(file: string): { name?: unknown; version?: unknown } {
+/**
+ * Names of the packages that a manifest needs on the registry for an install
+ * of it to resolve: its dependencies, peer dependencies and optional
+ * dependencies, but not its dev dependencies.
+ */
+export function readRuntimeDependencies(file: string): string[] {
+  const manifest = readManifest(file);
+  return [manifest.dependencies, manifest.peerDependencies, manifest.optionalDependencies].flatMap(
+    (deps) => (deps && typeof deps === 'object' ? Object.keys(deps) : []),
+  );
+}
+
+type Manifest = {
+  name?: unknown;
+  version?: unknown;
+  dependencies?: unknown;
+  peerDependencies?: unknown;
+  optionalDependencies?: unknown;
+};
+
+function readManifest(file: string): Manifest {
   try {
-    return JSON.parse(readFileSync(file, 'utf8')) as { name?: unknown; version?: unknown };
+    return JSON.parse(readFileSync(file, 'utf8')) as Manifest;
   } catch (error) {
     throw new Error(`publish: cannot read manifest ${file}: ${String(error)}`);
   }

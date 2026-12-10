@@ -48,6 +48,13 @@ export interface ReleaseOptions {
   registry?: string;
   /** Install step before publish. Default `pnpm install --frozen-lockfile`. */
   install?: string;
+  /**
+   * Command that `publish` runs once, after the install and before any build,
+   * such as a repository-wide check. Put a step here, not in every package's
+   * `build`, when it is slow or would race the builds that `publish` runs
+   * at the same time.
+   */
+  check?: string;
   /** bumpp prerelease identifier. Default `rc`. Ignored with `changesets`. */
   preid?: string;
   /**
