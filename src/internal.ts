@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import type { PackageGroup, ReleaseOptions } from './types';
 
@@ -74,6 +74,20 @@ export function readPackageVersion(file: string): string {
     throw new Error(`release: manifest ${file} has no \`version\` field`);
   }
   return version;
+}
+
+/** Sets a manifest's version, leaving the rest of the file's formatting as it is. */
+export function writePackageVersion(file: string, version: string): void {
+  const current = readPackageVersion(file);
+  if (current === version) return;
+  const updated = readFileSync(file, 'utf8').replace(
+    /("version"\s*:\s*")([^"]*)"/g,
+    (match, prefix: string, value: string) => (value === current ? `${prefix}${version}"` : match),
+  );
+  writeFileSync(file, updated);
+  if (readPackageVersion(file) !== version) {
+    throw new Error(`release: couldn't set the version of ${file} to ${version}`);
+  }
 }
 
 /**

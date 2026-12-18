@@ -63,6 +63,7 @@ export interface ReleaseOptions {
    * version` (bumps + changelogs), refreshes the lockfile, commits, tags, and
    * pushes. The repo must have `@changesets/cli` installed and a
    * `.changeset/config.json` (use `fixed` groups there for lockstep versions).
+   * A group's `publish: false` manifests take the group's version.
    */
   changesets?: boolean;
 }

@@ -3,12 +3,14 @@ import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { defineCommand } from '@pokit/core';
 import { z } from 'zod';
-import type { ReleaseOptions } from './types';
+import type { PackageGroup, ReleaseOptions } from './types';
 import {
   DEFAULT_COMMIT,
   DEFAULT_TAG,
   normalizeGroups,
+  publishedPackages,
   readPackageVersion,
+  writePackageVersion,
 } from './internal';
 
 /** `changeset` command: record a pending change for the next release. */
@@ -27,7 +29,9 @@ export function changesetCommand() {
  * `fixed` groups in .changeset/config.json, not from this config), then the
  * command refreshes the lockfile, commits, tags each release group whose
  * version moved, and pushes. Groups here only decide tag/commit templates and
- * what `publish` ships; the bump itself is workspace-wide.
+ * what `publish` ships; the bump itself is workspace-wide. The exception is a
+ * group's `publish: false` manifests, which changesets doesn't version: they
+ * take the version of the group's first published package.
  */
 export function changesetsVersionCommand(opts: ReleaseOptions) {
   const { groups } = normalizeGroups(opts.packages);
@@ -46,7 +50,7 @@ export function changesetsVersionCommand(opts: ReleaseOptions) {
       const before = new Map(
         Object.entries(groups).map(([name, g]) => [
           name,
-          readPackageVersion(g.packages[0]!.file),
+          groupVersion(g),
         ]),
       );
 
@@ -57,20 +61,26 @@ export function changesetsVersionCommand(opts: ReleaseOptions) {
       await r.exec('pnpm install');
 
       const released = Object.entries(groups).filter(
-        ([name, g]) => readPackageVersion(g.packages[0]!.file) !== before.get(name),
+        ([name, g]) => groupVersion(g) !== before.get(name),
       );
       if (released.length === 0) {
         throw new Error('changeset version bumped nothing — are there pending changesets?');
       }
 
+      for (const [, g] of released) {
+        for (const pkg of g.packages) {
+          if (pkg.publish === false) writePackageVersion(pkg.file, groupVersion(g));
+        }
+      }
+
       const tags = released.map(([, g]) =>
-        (g.tag ?? DEFAULT_TAG).replaceAll('%s', readPackageVersion(g.packages[0]!.file)),
+        (g.tag ?? DEFAULT_TAG).replaceAll('%s', groupVersion(g)),
       );
       const message =
         released.length === 1
           ? (released[0]![1].commit ?? DEFAULT_COMMIT).replaceAll(
               '%s',
-              readPackageVersion(released[0]![1].packages[0]!.file),
+              groupVersion(released[0]![1]),
             )
           : `release: ${tags.join(', ')}`;
 
@@ -116,6 +126,12 @@ export function changesetsVersionCommand(opts: ReleaseOptions) {
       r.reporter.success(`Released ${tags.join(', ')}`);
     },
   });
+}
+
+/** Version of the group's first published package, which the group is tagged with. */
+function groupVersion(group: PackageGroup): string {
+  const lead = publishedPackages(group)[0] ?? group.packages[0]!;
+  return readPackageVersion(lead.file);
 }
 
 /**
